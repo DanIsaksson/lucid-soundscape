@@ -1,0 +1,185 @@
+
+
+This is the **Prompting Taxonomy**. These are the specific instruction sets you will use to guide the Windsurf/Cascade agent.
+
+They are designed to be executed in order, but you can also use them iteratively (e.g., if the Audio Engine fails, use the "Audio Guardrail" prompt).
+
+### **Instructions for the User (How to use this in Windsurf):**
+1.  Copy the **"Context/Persona"** block and paste it into the chat first to set the stage.
+2.  Copy the specific **Phase Prompt** and paste it when you are ready for the agent to execute that step.
+3.  If the agent produces code that doesn't work, use the **"Iterative Toolkit"** prompts to troubleshoot.
+
+---
+
+### **0. Global Context & Persona (Paste this at the start of the session)**
+
+> **Role:** You are a Senior Creative Coding Architect and C++ Systems Programmer.
+> **Project:** "Soundscape Genesis" – A deterministic, generative audiovisual application.
+> **Stack:** C++ (Standard 23), CMake, Cinder (Graphics), miniaudio (Audio), Box2D (Spatial Query only).
+> **Core Philosophy:**
+> 1.  **Determinism:** No non-deterministic code in the core loops.
+> 2.  **Modularity:** Keep Data (Scene), Logic (Physics), and Presentation (UI) strictly separated.
+> 3.  **Performance:** Zero allocations in the audio thread. Use RAII and Object Pools.
+> 4.  **Code-Truth:** Prefer explicit C++ classes over complex JSON/XML configs where possible.
+
+---
+
+### **Category 1: The Forge (Scaffold & Build System)**
+
+**Prompt 1.1: Project Initialization**
+> Create a new C++ project structure named `SoundscapeGenesis`.
+> 1.  Set up a `CMakeLists.txt` requiring C++23.
+> 2.  Use `FetchContent` to pull **Box2D** (version 3.0+) and **Cinder**.
+> 3.  Add `vendor/miniaudio.h` (assume I have provided this file).
+> 4.  Configure compiler flags: Disable fast-math (`-fno-fast-math` or `/fp:strict`) to ensure floating-point determinism.
+> 5.  Create a basic `main.cpp` that initializes a Cinder window (1280x720) and sets a background color.
+> Ensure the project builds and links correctly.
+
+**Prompt 1.2: Architecture & Folder Structure**
+> Refine the project structure for modularity. Create the following directories and add them to the CMake include paths:
+> *   `src/core/` (Data structures: Scene, Path, Node, Gate)
+> *   `src/sim/` (Physics logic, Kinematics)
+> *   `src/audio/` (DSP, Synthesizer, Audio Engine)
+> *   `src/ui/` (Cinder integration, Editor, Player)
+> *   `src/vis/` (Rendering logic)
+> Create empty `.h` and `.cpp` files for `SceneManager`, `SimulationEngine`, `AudioEngine`, and `UIController`.
+
+---
+
+### **Category 2: The Core (Data Structures - "The Architect")**
+
+**Prompt 2.1: The Topology Classes**
+> Define the data model in `src/core/`.
+> 1.  Create an abstract base class `IPath`. It should have a pure virtual method `ci::vec3 getPositionAt(float progress)`.
+> 2.  Create derived classes:
+>     *   `PathSegment`: Represents a straight line. Needs start and end points.
+>     *   `PathLoop`: Represents a circle/ellipse. Needs center and radius.
+> 3.  Create a class `Node`. It holds a pointer to an `IPath`, a `float progress` (0.0 to 1.0), a `float speed` (units per second), and an `enum` for end behavior (Loop vs Bounce).
+> 4.  Create a class `Gate`. It holds a position (`ci::vec2`), a size (`float radius`), and a `int noteID`.
+> Use `std::unique_ptr` for managing ownership.
+
+**Prompt 2.2: The Scene Container**
+> Implement the `SceneManager` class in `src/core/`.
+> 1.  It should hold vectors of `Nodes`, `Paths`, and `Gates`.
+> 2.  Implement a method `createSegmentLine(ci::vec2 start, ci::vec2 end)` that adds a path to the scene.
+> 3.  Implement a method `createGate(ci::vec2 pos, int noteID)`.
+> This class is purely data storage; do not add update logic here yet.
+
+---
+
+### **Category 3: The Movement Engine (Hybrid Logic)**
+
+**Prompt 3.1: Kinematic Movement (The "Flat" Logic)**
+> Implement `SimulationEngine` in `src/sim/`.
+> 1.  Create a method `update(float deltaTime, std::vector<Node>& nodes)`.
+> 2.  Iterate through nodes. Update their progress based on their speed and `deltaTime`.
+>     *   Formula: `progress += (speed / pathLength) * deltaTime`.
+> 3.  Handle **End Behaviors**:
+>     *   If `progress > 1.0f`: Check the node's behavior. If Bounce, reverse speed. If Loop, reset to 0.0f.
+> 4.  Ensure this logic is frame-rate independent (use delta time).
+
+**Prompt 3.2: Box2D Integration for Gates (The "Ghost" Protocol)**
+> Integrate Box2D into `SimulationEngine` for collision detection.
+> 1.  Initialize a Box2D world.
+> 2.  Create static Box2D bodies for every `Gate` in the scene (sensors).
+> 3.  In the `update` loop, for every `Node`, calculate its current world position (using `Path->getPositionAt(progress)`.
+> 4.  Use `b2World::QueryAABB` to check if the Node's position overlaps with any Gate.
+> 5.  Return a list of `CollisionEvents` (Timestamp, NoteID) for the audio engine to consume.
+
+**Prompt 3.3: Corner Detection Logic**
+> Add logic to `SimulationEngine` to detect corner turns.
+> 1.  For `PathSegment`, check if the node transitions from progress 0.99 -> 0.01 (or vice versa).
+> 2.  If this transition happens, generate a `CornerEvent`.
+> 3.  This allows for "corner triggers" as requested in the UX phase.
+
+---
+
+### **Category 4: The Audio Engine (DSP)**
+
+**Prompt 4.1: miniaudio Callback & Voice Pool**
+> Implement `AudioEngine` in `src/audio/`.
+> 1.  Initialize a miniaudio device.
+> 2.  Create a `Voice` struct containing:
+>     *   Phase accumulator (for oscillators).
+>     *   Frequency.
+>     *   Amplitude.
+>     *   Current envelope state (Attack/Decay).
+> 3.  Create an `ObjectPool` of 64 Voices. Do not allocate memory in the audio thread; reuse existing Voice objects.
+> 4.  In the `data_callback`, mix all active voices into the output buffer.
+
+**Prompt 4.2: FM Synthesis Implementation**
+> Enhance the `Voice` class to implement FM Synthesis (Frequency Modulation).
+> 1.  The `process` method should implement: `Sample = Carrier_Sin(Phase + Modulation_Index * Modulator_Sin(ModPhase))`.
+> 2.  Add parameters: `CarrierFreq`, `ModulatorRatio` (Freq of mod / Freq of carrier), `ModulationIndex`.
+> 3.  Implement a simple ADSR envelope (Attack, Decay) that ramps the amplitude up on trigger and down over time.
+
+**Prompt 4.3: The "Safe Accumulation" Limiter**
+> Implement the `DynamicsProcessor` class in `src/audio/`.
+> 1.  This class acts as a soft-clipping limiter.
+> 2.  In the audio callback, after mixing all voices, pass the master buffer through `DynamicsProcessor`.
+> 3.  Logic: If `abs(sample) > threshold`, apply a soft-knee compression curve to ensure the output never exceeds 0.0dB (or -0.1dB). This solves the problem of "too many nodes = distorted sound."
+
+**Prompt 4.4: Global Reverb**
+> Add a simple Reverb effect (Schroeder reverb or similar) to the audio chain.
+> 1.  Create a `ReverbUnit` class using a network of delay lines and feedback loops (allpass filters).
+> 2.  Mix the "Dry" (direct) signal with the "Wet" (reverb) signal based on a global `reverbMix` parameter (0.0 to 1.0).
+> 3.  Ensure the reverb state is managed outside the Voice object (it's a global effect).
+
+---
+
+### **Category 5: The Visuals & UI (The "Builder" vs "Player")**
+
+**Prompt 5.1: The Scene Renderer**
+> Implement `Renderer` in `src/vis/`.
+> 1.  Use Cinder's `gl::drawSolidCircle` and `gl::drawLine` functions.
+> 2.  Draw all `Paths` (thick lines).
+> 3.  Draw all `Gates` (circles/rectangles).
+> 4.  Draw all `Nodes` at their current interpolated positions.
+> 5.  Add a visual "Flash" effect: If a Node is active (within X milliseconds of a collision), draw it brighter or larger.
+
+**Prompt 5.2: The Editor UI (Building Mode)**
+> Integrate ImGui (or Cinder's UI) to implement "Building Mode."
+> 1.  When in "Builder Mode," enable mouse interaction.
+> 2.  **Tool:** Click & Drag to create a `PathSegment`.
+> 3.  **Tool:** Right-click to create a `Gate`.
+> 4.  **UI Panel:** Show a list of all Objects. Allow selecting them to edit properties (Speed, NoteID).
+> 5.  Physics simulation is PAUSED in this mode.
+
+**Prompt 5.3: The Player UI (Conductor Mode)**
+> Implement "Player Mode."
+> 1.  Hide the building tools.
+> 2.  Show the **Transport Controls**: Play/Pause/Reset buttons.
+> 3.  Show **"The Laws"** sliders: Global Speed (Gravity), Reverb Mix, Master Volume.
+> 4.  Show **"The Score"** selector: Dropdown to change Musical Scale (C Major, Pentatonic, etc.) which maps NoteIDs to Frequencies.
+
+---
+
+### **Category 6: The Iterative Toolkit (Debug & Guardrails)**
+
+**Prompt 6.1: Memory Leak/Allocation Guardrail**
+> "Review the Audio Engine `data_callback`. Search for any usage of `new`, `malloc`, or `std::vector::push_back`. If found, remove them immediately and replace with pre-allocated memory pools or static arrays. Audio callbacks must be lock-free and allocation-free."
+
+**Prompt 6.2: Determinism Verification**
+> "Create a test function that initializes the Scene with 5 specific nodes and speeds. Run the simulation for exactly 10 seconds. Print the final progress (0.0 to 1.0) of each node. I will run this multiple times; the output must be identical every time. If not, check for floating-point inconsistencies."
+
+**Prompt 6.3: Performance Profiling**
+> "The application is lagging when I add 100 nodes. Profile the `update()` and `draw()` loops. Optimize the `Box2D::QueryAABB` calls. Is it checking too many gates? Spatially partition the gates into a grid to optimize lookups."
+
+**Prompt 6.4: "Clipping" Debug**
+> "The sound is distorting when many nodes play. Check the `DynamicsProcessor`. Is the threshold too high? Increase the ratio of the limiter or lower the master gain."
+
+---
+
+### **Summary of Execution Order**
+
+1.  Run **Prompt 1.1 & 1.2**.
+2.  Run **Prompt 2.1 & 2.2** (Verify the code compiles).
+3.  Run **Prompt 3.1** (Movement).
+4.  Run **Prompt 3.2** (Box2D/Gates).
+5.  Run **Prompt 4.1 & 4.2** (Basic Audio).
+6.  Run **Prompt 5.1** (Visuals). *Now you should see and hear something.*
+7.  Run **Prompt 4.3 & 4.4** (Polished Audio).
+8.  Run **Prompt 5.2 & 5.3** (Full UI).
+9.  Use **Category 6** prompts whenever you hit a wall.
+
+You are now fully equipped to act as the Project Architect for the Windsurf AI agent.

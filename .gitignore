@@ -1,0 +1,37 @@
+# Build output
+/build/
+/out/
+/bin/
+/lib/
+/dist/
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CMakeScripts/
+compile_commands.json
+
+# Visual Studio / MSBuild
+.vs/
+*.sln
+*.vcxproj*
+*.user
+*.aps
+*.vcxproj.filters
+*.vcxproj.user
+*.pdb
+*.ipch
+*.tlog
+*.obj
+*.ilk
+*.idb
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editor junk
+.idea/
+*.swp
+*.swo
